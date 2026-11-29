@@ -15,6 +15,13 @@ The GUI was made by Stitch https://stitch.google.com/
 
 ![dashboard](preview.png)
 
+## Quick start
+
+```sh
+./run.sh              # dashboard on http://127.0.0.1:8765, opens the browser
+./run.sh --demo       # synthetic data, no key needed
+```
+
 ## Requirements
 
 - python3 (stdlib only, no pip install)

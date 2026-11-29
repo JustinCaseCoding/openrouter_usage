@@ -152,13 +152,13 @@ def money(v, places=4):
 
 def ago(ts):
     if not ts:
-        return "nie"
+        return "never"
     s = int(time.time() - ts)
     if s < 2:
-        return "jetzt"
+        return "now"
     if s < 60:
-        return f"vor {s}s"
-    return f"vor {s // 60}m {s % 60}s"
+        return f"{s}s ago"
+    return f"{s // 60}m {s % 60}s ago"
 
 
 class Monitor:
@@ -198,7 +198,7 @@ class Monitor:
         left.pack(side="left", anchor="w")
         tk.Label(left, text="OPENROUTER", bg=BG, fg=MUTED,
                  font=("Sans", 9, "bold")).pack(anchor="w")
-        tk.Label(left, text="API-Verbrauch live", bg=BG, fg=TEXT,
+        tk.Label(left, text="API spend, live", bg=BG, fg=TEXT,
                  font=("Sans", 17, "bold")).pack(anchor="w", pady=(2, 0))
 
         right = tk.Frame(head, bg=BG)
@@ -206,21 +206,20 @@ class Monitor:
         self.dot = tk.Canvas(right, width=10, height=10, bg=BG, highlightthickness=0)
         self.dot.pack(side="left", padx=(0, 6))
         self.dot_id = self.dot.create_oval(1, 1, 9, 9, fill=MUTED, outline="")
-        self.status = tk.Label(right, text="warte auf daten", bg=BG, fg=MUTED,
+        self.status = tk.Label(right, text="waiting for data", bg=BG, fg=MUTED,
                                font=("Sans", 10))
         self.status.pack(side="left", padx=(0, 16))
         self.pause_btn = self.flat_btn(right, "Pause", self.toggle_pause)
         self.pause_btn.pack(side="left", padx=6)
-        self.flat_btn(right, "Jetzt", self.force_refresh).pack(side="left")
+        self.flat_btn(right, "Refresh", self.force_refresh).pack(side="left")
 
-        # hero
         hero = tk.Frame(r, bg=BG)
         hero.pack(fill="x", padx=26, pady=(18, 0))
         self.big = tk.Label(hero, text="--", bg=BG, fg=TEXT, font=("Sans", 44, "bold"))
         self.big.pack(side="left", anchor="s")
         sub = tk.Frame(hero, bg=BG)
         sub.pack(side="left", anchor="s", padx=(14, 0), pady=(0, 12))
-        tk.Label(sub, text="heute", bg=BG, fg=MUTED, font=("Sans", 11)).pack(anchor="w")
+        tk.Label(sub, text="today", bg=BG, fg=MUTED, font=("Sans", 11)).pack(anchor="w")
         self.rate = tk.Label(sub, text="--", bg=BG, fg=ACCENT, font=("Sans", 12, "bold"))
         self.rate.pack(anchor="w", pady=(2, 0))
 
@@ -229,13 +228,12 @@ class Monitor:
         self.keylabel = tk.Label(hero, text="", bg=BG, fg=MUTED, font=("Sans", 9))
         self.keylabel.pack(side="right", anchor="s", padx=(0, 22), pady=(0, 16))
 
-        # cards
         cards = tk.Frame(r, bg=BG)
         cards.pack(fill="x", padx=26, pady=(16, 0))
         self.cards = {}
         for i, (cid, title) in enumerate([
-            ("weekly", "WOCHE"), ("monthly", "MONAT"), ("total", "GESAMT"),
-            ("remaining", "GUTHABEN"), ("reset", "RESET IN"),
+            ("weekly", "WEEK"), ("monthly", "MONTH"), ("total", "TOTAL"),
+            ("remaining", "CREDIT"), ("reset", "RESET IN"),
         ]):
             c = tk.Frame(cards, bg=CARD, highlightthickness=1,
                          highlightbackground=BORDER)
@@ -247,12 +245,11 @@ class Monitor:
             val.pack(anchor="w", padx=14, pady=(1, 12))
             self.cards[cid] = (c, val)
 
-        # chart
         box = tk.Frame(r, bg=CARD, highlightthickness=1, highlightbackground=BORDER)
         box.pack(fill="both", expand=True, padx=26, pady=(14, 0))
         chead = tk.Frame(box, bg=CARD)
         chead.pack(fill="x", padx=16, pady=(12, 0))
-        tk.Label(chead, text="VERLAUF HEUTE", bg=CARD, fg=MUTED,
+        tk.Label(chead, text="TODAY", bg=CARD, fg=MUTED,
                  font=("Sans", 8, "bold")).pack(side="left")
         self.span_lbl = tk.Label(chead, text="", bg=CARD, fg=MUTED, font=("Sans", 9))
         self.span_lbl.pack(side="right")
@@ -260,7 +257,6 @@ class Monitor:
         self.canvas.pack(fill="both", expand=True, padx=8, pady=(4, 10))
         self.canvas.bind("<Configure>", lambda e: self.draw_chart())
 
-        # footer
         foot = tk.Frame(r, bg=BG)
         foot.pack(fill="x", padx=26, pady=(12, 18))
         self.foot_lbl = tk.Label(foot, text="", bg=BG, fg=MUTED, font=("Sans", 9))
@@ -288,7 +284,7 @@ class Monitor:
                     try:
                         self.eventq.put(("ok", parse(fetch_key_data(self.key))))
                     except urllib.error.HTTPError as exc:
-                        msg = {401: "key ungültig", 403: "zugriff verweigert",
+                        msg = {401: "invalid key", 403: "access denied",
                                429: "rate limit"}.get(exc.code, f"http {exc.code}")
                         self.eventq.put(("err", msg))
                     except Exception as exc:                     # noqa: BLE001
@@ -302,16 +298,16 @@ class Monitor:
         self.errors = 0
         self.paused = False
         self.pause_btn.configure(text="Pause")
-        self.status.configure(text="lade ...", fg=ACCENT)
+        self.status.configure(text="loading ...", fg=ACCENT)
         self.dot.itemconfigure(self.dot_id, fill=ACCENT)
 
     def toggle_pause(self):
         self.paused = not self.paused
-        self.pause_btn.configure(text="Weiter" if self.paused else "Pause")
+        self.pause_btn.configure(text="Resume" if self.paused else "Pause")
         if self.paused:
-            self.set_status("pausiert", AMBER)
+            self.set_status("paused", AMBER)
         else:
-            self.set_status("lade ...", ACCENT)
+            self.set_status("loading ...", ACCENT)
 
     def close(self):
         self.alive = False
@@ -364,14 +360,14 @@ class Monitor:
         s = self.snapshot
         if not s:
             self.foot_lbl.configure(
-                text=("demo-modus: keine api-aufrufe" if self.demo
-                      else f"kein key gefunden - lege ihn in {KEY_FILE} ab "
-                           f"(chmod 600) oder starte mit $OPENROUTER_API_KEY"))
+                text=("demo mode: no api calls" if self.demo
+                      else f"no key found - put it in {KEY_FILE} "
+                           f"(chmod 600) or start with $OPENROUTER_API_KEY"))
             return
         self.big.configure(text=money(s["daily"]))
         rate = self.burn_rate()
         if rate is None:
-            self.rate.configure(text="-- / h · messe ...", fg=MUTED)
+            self.rate.configure(text="-- / h · measuring ...", fg=MUTED)
         else:
             self.rate.configure(text=f"{money(rate, 2)} / h", fg=ACCENT)
 
@@ -380,10 +376,10 @@ class Monitor:
             pct = 100.0 * s["remaining"] / lim if lim else 0
             col = GREEN if pct > 40 else (AMBER if pct > 15 else RED)
             self.balance.configure(
-                text=f"{money(s['remaining'], 2)} von {money(lim, 0)} übrig · {pct:.0f}%",
+                text=f"{money(s['remaining'], 2)} of {money(lim, 0)} left · {pct:.0f}%",
                 fg=col)
         else:
-            self.balance.configure(text="kein limit gesetzt", fg=MUTED)
+            self.balance.configure(text="no limit set", fg=MUTED)
         self.keylabel.configure(text=s["label"])
 
         for cid, val in (("weekly", money(s["weekly"], 3)),
@@ -404,9 +400,9 @@ class Monitor:
             self.free_lbl.configure(text="")
 
         self.foot_lbl.configure(
-            text=f"zuletzt {ago(self.last_ok)}  ·  {len(self.samples)} messpunkte  ·  "
-                 f"abfrage alle {self.interval:g}s"
-                 + (f"  ·  letzter fehler: {self.last_error}" if self.last_error else ""))
+            text=f"last update {ago(self.last_ok)}  ·  {len(self.samples)} samples  ·  "
+                 f"poll every {self.interval:g}s"
+                 + (f"  ·  last error: {self.last_error}" if self.last_error else ""))
 
     def reset_text(self, s):
         ts = s.get("resets_at")
@@ -416,9 +412,9 @@ class Monitor:
                 left = when - datetime.now(timezone.utc)
                 secs = int(left.total_seconds())
                 if secs <= 0:
-                    return "jetzt"
+                    return "now"
                 h, m = secs // 3600, (secs % 3600) // 60
-                return f"{h}h {m:02d}m" if h < 48 else f"{h // 24}t {h % 24}h"
+                return f"{h}h {m:02d}m" if h < 48 else f"{h // 24}d {h % 24}h"
             except ValueError:
                 pass
         return s.get("reset", "-")
@@ -438,7 +434,7 @@ class Monitor:
 
         pts = [p for p in self.samples]
         if len(pts) < 2:
-            c.create_text(W / 2, H / 2, text="sammle daten ...", fill=MUTED,
+            c.create_text(W / 2, H / 2, text="collecting samples ...", fill=MUTED,
                           font=("Sans", 11))
             self.span_lbl.configure(text="")
             return
@@ -451,11 +447,12 @@ class Monitor:
         vals = [p[1] for p in vis]
         vmax = max(vals)
         vmin = min(vals)
-        if vmax - vmin < 0.0006:                    # nearly flat -> open the window
-            vmin, vmax = vmin - 0.0004, vmax + 0.0004
+        if vmax - vmin < 0.01:                     # min range of one cent
+            mid = (vmax + vmin) / 2
+            vmin, vmax = mid - 0.005, mid + 0.005
         span = vmax - vmin
-        lo = max(0.0, vmin - span * 0.25)
-        hi = vmax + span * 0.25
+        lo = max(0.0, vmin - span * 0.12)
+        hi = vmax + span * 0.12
 
         def sx(t):
             return x0 + (t - t_lo) / t_span * (x1 - x0)
@@ -468,7 +465,7 @@ class Monitor:
             v = lo + (hi - lo) * i / 4
             y = sy(v)
             c.create_line(x0, y, x1, y, fill=GRID)
-            c.create_text(x0 - 10, y, text=f"${v:.4f}", fill=MUTED,
+            c.create_text(x0 - 10, y, text=f"{v * 100:.1f}\u00a2", fill=MUTED,
                           anchor="e", font=("Sans", 8))
         # vertical grid + local time labels
         for i in range(5):
@@ -488,9 +485,9 @@ class Monitor:
         c.create_oval(lx - 4, ly - 4, lx + 4, ly + 4, fill=ACCENT, outline=BG)
 
         rate = self.burn_rate()
-        span_txt = f"fenster {int(t_span // 60)}m {int(t_span % 60):02d}s"
+        span_txt = f"window {int(t_span // 60)}m {int(t_span % 60):02d}s"
         if rate is not None:
-            span_txt += f"  ·  tempo {money(rate, 2)}/h"
+            span_txt += f"  ·  rate {money(rate, 2)}/h"
         self.span_lbl.configure(text=span_txt)
 
 

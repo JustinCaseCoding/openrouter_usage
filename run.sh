@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+# start the dashboard from anywhere
+cd "$(dirname "$0")" || exit 1
+exec python3 server.py --open "$@"

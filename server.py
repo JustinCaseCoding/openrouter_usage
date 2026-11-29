@@ -92,7 +92,7 @@ def parse(data):
 
 def demo(t0):
     el = time.time() - t0
-    # gentle random walk so the chart looks alive but stays monotonic
+    # synthetic random walk, monotonic
     drift = el * 0.00035
     wobble = 0.0016 * (1 - abs((el % 90) / 45.0 - 1))
     base = 0.0287 + drift + wobble
@@ -141,7 +141,7 @@ def snapshot():
                 STATE["data"], STATE["ts"], STATE["error"] = data, time.time(), None
                 STATE["calls"] += 1
             except urllib.error.HTTPError as exc:
-                STATE["error"] = {401: "key ungültig", 403: "zugriff verweigert",
+                STATE["error"] = {401: "invalid key", 403: "access denied",
                                   429: "rate limit"}.get(exc.code, f"http {exc.code}")
                 STATE["error_ts"] = time.time()
             except Exception as exc:                              # noqa: BLE001
@@ -149,7 +149,7 @@ def snapshot():
                                   else type(exc).__name__ + ": " + str(exc)[:80])
                 STATE["error_ts"] = time.time()
         if STATE["data"] is None:
-            return {"ok": False, "error": STATE["error"] or "keine daten"}
+            return {"ok": False, "error": STATE["error"] or "no data"}
         return {"ok": STATE["error"] is None, "error": STATE["error"],
                 "age": round(time.time() - STATE["ts"], 2),
                 "interval": STATE["interval"], "calls": STATE["calls"],
@@ -183,7 +183,7 @@ class Handler(BaseHTTPRequestHandler):
                 with open(INDEX, "rb") as fh:
                     self._send(200, fh.read(), "text/html; charset=utf-8")
             except OSError:
-                self._send(500, {"ok": False, "error": "index.html fehlt"})
+                self._send(500, {"ok": False, "error": "index.html missing"})
         elif path == "/api/usage":
             self._send(200, snapshot())
         elif path == "/api/health":
@@ -209,10 +209,10 @@ def main():
     url = f"http://127.0.0.1:{args.port}"
     print(f"openrouter usage monitor -> {url}")
     if args.demo:
-        print("demo modus: keine api aufrufe")
+        print("demo mode: no api calls")
     elif not STATE["key"]:
-        print(f"kein key: lege ihn in {KEY_FILE} ab (chmod 600) "
-              f"oder setze $OPENROUTER_API_KEY")
+        print(f"no key: put it in {KEY_FILE} (chmod 600) "
+              f"or set $OPENROUTER_API_KEY")
     if args.open:
         import webbrowser
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()

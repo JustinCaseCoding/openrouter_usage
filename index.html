@@ -189,12 +189,12 @@
   <header class="top-header">
     <div class="brand-block">
       <span class="eyebrow">OPENROUTER</span>
-      <h1 class="page-title">API-Verbrauch live</h1>
+      <h1 class="page-title">API spend, live</h1>
     </div>
     <div class="header-controls">
       <div class="status-chip is-loading" id="status-chip" role="status" aria-live="polite">
         <span class="status-dot" aria-hidden="true"></span>
-        <span id="status-text">verbinde …</span>
+        <span id="status-text">connecting …</span>
       </div>
       <button class="md-btn-tonal" type="button" id="btn-pause">
         <svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
@@ -202,7 +202,7 @@
       </button>
       <button class="md-btn-outlined" type="button" id="btn-refresh">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
-        <span>Jetzt</span>
+        <span>Refresh</span>
       </button>
     </div>
   </header>
@@ -211,7 +211,7 @@
     <div class="hero-spend-group">
       <div class="hero-amount" id="hero-amount">$–</div>
       <div class="hero-subline">
-        <span class="hero-label">heute</span>
+        <span class="hero-label">today</span>
         <span class="hero-rate-badge" id="hero-rate">– / h</span>
       </div>
     </div>
@@ -225,21 +225,21 @@
   </section>
 
   <section class="kpi-row" aria-label="Verbrauchskennzahlen">
-    <article class="kpi-card"><span class="kpi-label">WOCHE</span><span class="kpi-value" id="kpi-week">–</span></article>
-    <article class="kpi-card"><span class="kpi-label">MONAT</span><span class="kpi-value" id="kpi-month">–</span></article>
-    <article class="kpi-card"><span class="kpi-label">GESAMT</span><span class="kpi-value" id="kpi-total">–</span></article>
-    <article class="kpi-card"><span class="kpi-label">GUTHABEN</span><span class="kpi-value" id="kpi-credit">–</span></article>
+    <article class="kpi-card"><span class="kpi-label">WEEK</span><span class="kpi-value" id="kpi-week">–</span></article>
+    <article class="kpi-card"><span class="kpi-label">MONTH</span><span class="kpi-value" id="kpi-month">–</span></article>
+    <article class="kpi-card"><span class="kpi-label">TOTAL</span><span class="kpi-value" id="kpi-total">–</span></article>
+    <article class="kpi-card"><span class="kpi-label">CREDIT</span><span class="kpi-value" id="kpi-credit">–</span></article>
     <article class="kpi-card"><span class="kpi-label">RESET IN</span><span class="kpi-value" id="kpi-reset">–</span></article>
   </section>
 
   <main class="chart-card">
     <div class="chart-header">
-      <span class="chart-title">Verlauf heute</span>
+      <span class="chart-title">Today's curve</span>
       <span class="chart-meta" id="chart-meta">–</span>
     </div>
     <div class="chart-stage" id="chart-stage">
       <canvas id="cv"></canvas>
-      <div class="chart-empty" id="chart-empty">sammle daten …</div>
+      <div class="chart-empty" id="chart-empty">collecting samples …</div>
       <div class="chart-tooltip" id="chart-tooltip" aria-hidden="true">
         <span class="tt-time" id="tt-time"></span>
         <span class="tt-val" id="tt-val"></span>
@@ -249,7 +249,7 @@
 
   <footer class="footer-strip">
     <div class="footer-left">
-      <span id="stamp">zuletzt –</span>
+      <span id="stamp">last update –</span>
       <span id="points">–</span>
     </div>
     <div class="footer-right">
@@ -265,7 +265,7 @@
 (function () {
   'use strict';
 
-  const WINDOW_S = 900;              // sichtbares zeitfenster
+  const WINDOW_S = 900;              // visible window, seconds
   const MAX_POINTS = 7200;
   const samples = [];                // {t, daily}
   let snap = null, paused = false, lastOk = 0, hoverIdx = -1;
@@ -287,20 +287,20 @@
   }
 
   function ago(ts) {
-    if (!ts) return 'nie';
+    if (!ts) return 'never';
     const s = Math.max(0, Math.floor(Date.now() / 1000 - ts));
-    return s < 2 ? 'jetzt' : s < 60 ? 'vor ' + s + 's'
-      : 'vor ' + Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's';
+    return s < 2 ? 'now' : s < 60 ? s + 's ago'
+      : Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's ago';
   }
 
   function resetText(s) {
     if (s.resets_at) {
       const ms = new Date(s.resets_at).getTime() - Date.now();
       if (isFinite(ms)) {
-        if (ms <= 0) return 'jetzt';
+        if (ms <= 0) return 'now';
         const h = Math.floor(ms / 3.6e6), m = Math.floor(ms / 6e4) % 60;
         return h < 48 ? h + 'h ' + String(m).padStart(2, '0') + 'm'
-                      : Math.floor(h / 24) + 't ' + (h % 24) + 'h';
+                      : Math.floor(h / 24) + 'd ' + (h % 24) + 'h';
       }
     }
     return s.reset || '–';
@@ -313,13 +313,13 @@
       const res = await fetch('/api/usage', { cache: 'no-store' });
       const j = await res.json();
       if (!j.data) {
-        setStatus('error', j.error === 'no key' ? 'kein key' : (j.error || 'fehler'));
-        $('chart-meta').textContent = 'keine daten';
+        setStatus('error', j.error === 'no key' ? 'no key' : (j.error || 'error'));
+        $('chart-meta').textContent = 'no data';
         return;
       }
       apply(j);
     } catch (e) {
-      setStatus('error', 'server weg');
+      setStatus('error', 'server down');
     }
   }
 
@@ -335,7 +335,7 @@
       samples.push({ t: t, daily: snap.daily });
       if (samples.length > MAX_POINTS) samples.shift();
     }
-    if (!paused) setStatus(ok ? 'live' : 'error', ok ? 'live' : (j.error || 'fehler'));
+    if (!paused) setStatus(ok ? 'live' : 'error', ok ? 'live' : (j.error || 'error'));
 
     animateHero(snap.daily);
     $('kpi-week').textContent = money(snap.weekly, 4);
@@ -348,12 +348,12 @@
     const creditEl = $('credit-left');
     if (snap.limit && snap.remaining != null) {
       const pct = 100 * snap.remaining / snap.limit;
-      creditEl.textContent = money(snap.remaining, 2) + ' von ' + money(snap.limit, 2)
-        + ' übrig · ' + pct.toFixed(0) + '%';
+      creditEl.textContent = money(snap.remaining, 2) + ' of ' + money(snap.limit, 2)
+        + ' left · ' + pct.toFixed(0) + '%';
       creditEl.style.color = pct > 40 ? 'var(--md-success)'
         : pct > 15 ? 'var(--md-warn)' : 'var(--md-error)';
     } else {
-      creditEl.textContent = 'kein limit gesetzt';
+      creditEl.textContent = 'no limit set';
       creditEl.style.color = 'var(--md-on-surface-variant)';
     }
 
@@ -367,8 +367,8 @@
       $('free-fill').style.width = '0%';
     }
 
-    $('stamp').textContent = 'zuletzt ' + ago(lastOk);
-    $('points').textContent = samples.length + ' punkte · abfrage ' + (j.interval ?? 1) + 's';
+    $('stamp').textContent = 'last update ' + ago(lastOk);
+    $('points').textContent = samples.length + ' samples · poll ' + (j.interval ?? 1) + 's';
     draw();
   }
 
@@ -413,7 +413,7 @@
     const empty = $('chart-empty');
     if (samples.length < 2) {
       empty.classList.remove('is-hidden');
-      $('chart-meta').textContent = 'warte auf messpunkte';
+      $('chart-meta').textContent = 'waiting for samples';
       $('hero-rate').textContent = '– / h';
       hoverIdx = -1;
       tip.style.opacity = '0';
@@ -561,8 +561,8 @@
 
     const rate = burnRate();
     $('hero-rate').textContent = rate == null ? '– / h' : money(rate, 2) + ' / h';
-    $('chart-meta').textContent = 'fenster ' + Math.round(span / 60) + 'm · quelle ~60s'
-      + (rate == null ? '' : ' · tempo ' + money(rate, 2) + '/h');
+    $('chart-meta').textContent = 'window ' + Math.round(span / 60) + 'm · source ~60s'
+      + (rate == null ? '' : ' · rate ' + money(rate, 2) + '/h');
   }
 
   canvas.addEventListener('mousemove', function (e) {
@@ -587,20 +587,20 @@
   $('btn-pause').onclick = function () {
     paused = !paused;
     $('btn-pause-text').textContent = paused ? 'Weiter' : 'Pause';
-    if (paused) setStatus('paused', 'pausiert');
-    else { setStatus('loading', 'lade …'); poll(true); }
+    if (paused) setStatus('paused', 'paused');
+    else { setStatus('loading', 'loading …'); poll(true); }
   };
   $('btn-refresh').onclick = function () {
     paused = false;
     $('btn-pause-text').textContent = 'Pause';
-    setStatus('loading', 'lade …');
+    setStatus('loading', 'loading …');
     poll(true);
   };
 
   draw();
   poll(true);
   setInterval(function () { poll(false); }, 1000);
-  setInterval(function () { if (snap) { $('stamp').textContent = 'zuletzt ' + ago(lastOk); draw(); } }, 1000);
+  setInterval(function () { if (snap) { $('stamp').textContent = 'last update ' + ago(lastOk); draw(); } }, 1000);
 })();
 </script>
 </body>
