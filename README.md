@@ -18,9 +18,14 @@ The GUI was made by Stitch https://stitch.google.com/
 ## Quick start
 
 ```sh
-./run.sh              # dashboard on http://127.0.0.1:8765, opens the browser
+./run.sh              # starts the server in the background, opens the browser
 ./run.sh --demo       # synthetic data, no key needed
+./stop.sh             # stops the background server
 ```
+
+`run.sh` keeps running after you close the terminal; if the server is already up
+it just opens the browser. Server output goes to `~/.cache/openrouter-usage/server.log`.
+A desktop entry (`openrouter-usage.desktop`) puts it into the app menu.
 
 ## Requirements
 
