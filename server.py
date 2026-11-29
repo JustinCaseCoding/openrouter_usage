@@ -125,6 +125,35 @@ def upstream(key):
     return parse(payload.get("data", payload))
 
 
+HERMES_DB = os.path.expanduser("~/.hermes/state.db")
+
+
+def hermes_today():
+    """spend hermes recorded locally for today - updates with every api call,
+    unlike the openrouter counter which lags 15-60s. read only."""
+    try:
+        import datetime
+        import sqlite3
+        day = datetime.datetime.now().replace(
+            hour=0, minute=0, second=0, microsecond=0).timestamp()
+        con = sqlite3.connect("file:" + HERMES_DB + "?mode=ro", uri=True, timeout=0.3)
+        try:
+            # per model and task: sessions.estimated_cost_usd only holds the main
+            # row, compression and review calls live in their own rows
+            row = con.execute(
+                "select sum(estimated_cost_usd), sum(actual_cost_usd), sum(api_call_count)"
+                " from session_model_usage where last_seen >= ?", (day,)).fetchone()
+        finally:
+            con.close()
+        actual = row[1]
+        return {"ok": True, "daily": round(float(row[0] or 0.0), 6),
+                "calls": int(row[2] or 0),
+                "actual": float(actual) if actual is not None else None}
+    except Exception as exc:                                  # noqa: BLE001
+        return {"ok": False, "daily": 0.0, "calls": 0, "actual": None,
+                "error": type(exc).__name__ + ": " + str(exc)[:60]}
+
+
 def snapshot():
     """one shared upstream call for all browser tabs, never faster than interval."""
     with LOCK:
@@ -185,7 +214,9 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 self._send(500, {"ok": False, "error": "index.html missing"})
         elif path == "/api/usage":
-            self._send(200, snapshot())
+            body = snapshot()
+            body["hermes"] = hermes_today()
+            self._send(200, body)
         elif path == "/api/health":
             self._send(200, {"ok": True, "ts": time.time()})
         else:

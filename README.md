@@ -23,8 +23,16 @@ The GUI was made by Stitch https://stitch.google.com/
 ./stop.sh             # stops the background server
 ```
 
-`run.sh` keeps running after you close the terminal; if the server is already up
-it just opens the browser. Server output goes to `~/.cache/openrouter-usage/server.log`.
+`run.sh` starts the server detached, so it keeps running after the launcher exits,
+and opens the page as a chromeless window in the default chromium browser (falls back
+to a normal tab). If the server is already up it just opens the window again.
+
+Between two upstream samples the big number keeps moving: openrouter only refreshes
+its own spend counter every 15-60s, so the page extrapolates with the last observed
+burn rate. Extrapolated values carry a `~` and the footer says `live est`; as soon as
+the api reports a new sum the page snaps back to the real value.
+
+Logs: `~/.cache/openrouter-usage/server.log` and `app.log`.
 A desktop entry (`openrouter-usage.desktop`) puts it into the app menu.
 
 ## Requirements

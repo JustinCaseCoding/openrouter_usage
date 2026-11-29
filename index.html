@@ -207,7 +207,7 @@
     </div>
   </header>
 
-  <section class="hero-row" aria-label="Heutiger Verbrauch">
+  <section class="hero-row" aria-label="Spend today">
     <div class="hero-spend-group">
       <div class="hero-amount" id="hero-amount">$–</div>
       <div class="hero-subline">
@@ -224,7 +224,7 @@
     </div>
   </section>
 
-  <section class="kpi-row" aria-label="Verbrauchskennzahlen">
+  <section class="kpi-row" aria-label="Spend metrics">
     <article class="kpi-card"><span class="kpi-label">WEEK</span><span class="kpi-value" id="kpi-week">–</span></article>
     <article class="kpi-card"><span class="kpi-label">MONTH</span><span class="kpi-value" id="kpi-month">–</span></article>
     <article class="kpi-card"><span class="kpi-label">TOTAL</span><span class="kpi-value" id="kpi-total">–</span></article>
@@ -270,6 +270,18 @@
   const samples = [];                // {t, daily}
   let snap = null, paused = false, lastOk = 0, hoverIdx = -1;
   let heroFrom = 0, heroTo = 0, heroT0 = 0, heroRaf = 0;
+  // last upstream truth and the locally extrapolated value between upstream samples
+  let truthV = null, truthT = 0;
+  // displayed value, eased towards the upstream counter, and the plotted series
+  let shown = null, shownT = 0;
+  // hermes' own total, which moves with every api call, and the value shown
+  let hermesV = null, liveV = null;
+  // openrouter's published number and hermes' total at that moment; the display
+  // is anchored there and only moves by the spend hermes saw since
+  let anchor = null;
+  // today's spend only grows; openrouter's published number jitters down by a cent
+  let lastLive = null;
+  const smooth = [];
 
   const $ = id => document.getElementById(id);
   const money = (v, p = 4) => v == null ? '–' : '$' + Number(v).toLocaleString('en-US', {
@@ -319,7 +331,8 @@
       }
       apply(j);
     } catch (e) {
-      setStatus('error', 'server down');
+      setStatus('error', 'poll: ' + (e && e.message || e));
+      console.error(e);
     }
   }
 
@@ -328,11 +341,24 @@
     snap = j.data;
     const t = Date.now() / 1000;
     if (ok) lastOk = t;
+    if (ok && snap.daily !== truthV) { truthV = snap.daily; truthT = t; }
+    const h = j.hermes;
+    if (h && h.ok && h.daily > 0) hermesV = h.daily;
+    // openrouter's counter lags 15-60s, hermes' own total does not: sit on the
+    // published number and add only what hermes spent since it was published
+    if (truthV != null) {
+      if (anchor == null || truthV !== anchor.orv) anchor = { orv: truthV, hv: hermesV || 0 };
+      liveV = anchor.orv + Math.max(0, (hermesV || 0) - anchor.hv);
+      if (lastLive != null && liveV > lastLive * 0.5 && liveV < lastLive) liveV = lastLive;
+      lastLive = liveV;
+    }
 
     if (ok && (samples.length === 0 || t - samples[samples.length - 1].t >= 0.35)) {
       // midnight reset: start a fresh series
-      if (samples.length && snap.daily < samples[samples.length - 1].daily - 0.5) samples.length = 0;
-      samples.push({ t: t, daily: snap.daily });
+      if (samples.length && snap.daily < samples[samples.length - 1].daily - 0.5) {
+        samples.length = 0; smooth.length = 0; shown = null;
+      }
+      samples.push({ t: t, daily: liveV == null ? snap.daily : liveV });
       if (samples.length > MAX_POINTS) samples.shift();
     }
     if (!paused) setStatus(ok ? 'live' : 'error', ok ? 'live' : (j.error || 'error'));
@@ -367,18 +393,22 @@
       $('free-fill').style.width = '0%';
     }
 
-    $('stamp').textContent = 'last update ' + ago(lastOk);
     $('points').textContent = samples.length + ' samples · poll ' + (j.interval ?? 1) + 's';
     draw();
   }
 
   // cosmetic count-up on the big number; the axis and samples stay untouched
   function animateHero(target) {
+    // draw() owns the big number, it eases towards the upstream value already
+    cancelAnimationFrame(heroRaf); heroRaf = 0; heroTo = target;
+    return;
     heroFrom = heroTo || target;
     heroTo = target;
     heroT0 = performance.now();
     cancelAnimationFrame(heroRaf);
     const el = $('hero-amount');
+    // requestAnimationFrame does not fire in a hidden window, so skip the count-up
+    if (document.hidden) { heroRaf = 0; el.textContent = money(heroTo); return; }
     const step = function (now) {
       const k = Math.min(1, (now - heroT0) / 700);
       const e = 1 - Math.pow(1 - k, 3);
@@ -421,10 +451,26 @@
     }
     empty.classList.add('is-hidden');
 
-    const nowT = samples[samples.length - 1].t;
-    const span = Math.min(1800, Math.max(30, nowT - samples[0].t));
+    const nowT = Date.now() / 1000;
+    // openrouter delivers the counter in steps of 0.2-0.5 cent every 15-60s; the
+    // curve eases into each step, so it glides instead of jumping
+    if (!paused && liveV != null) {
+      if (shown == null) { shown = liveV; shownT = nowT; }
+      else {
+        const dt = Math.max(0, nowT - shownT);
+        shown += (liveV - shown) * (1 - Math.exp(-dt / 0.6));
+        shownT = nowT;
+      }
+      smooth.push({ t: nowT, daily: shown });
+      while (smooth.length > 6000) smooth.shift();
+      while (smooth.length > 2 && smooth[0].t < nowT - 1900) smooth.shift();
+    }
+
+    const rate = burnRate();
+    const pts = smooth.length >= 2 ? smooth : samples;
+    const span = Math.min(1800, Math.max(30, nowT - pts[0].t));
     const tLo = nowT - span;
-    const vis = samples.filter(p => p.t >= tLo);
+    const vis = pts.filter(p => p.t >= tLo);
     if (vis.length < 2) return;
 
     // min range of one cent so a single counter step cannot fill the chart
@@ -512,6 +558,20 @@
     ctx.fillStyle = areaGrad;
     ctx.fill();
 
+    // soften the hard left edge of the fill where the series begins
+    const fade = ctx.createLinearGradient(coords[0].x, 0, coords[0].x + 150, 0);
+    fade.addColorStop(0, 'rgba(0, 0, 0, 1)');
+    fade.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = fade;
+    ctx.beginPath();
+    trace(ctx);
+    ctx.lineTo(coords[coords.length - 1].x, pad.top + plotH);
+    ctx.lineTo(coords[0].x, pad.top + plotH);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+
     const lineGrad = ctx.createLinearGradient(pad.left, 0, pad.left + plotW, 0);
     lineGrad.addColorStop(0, '#c5bcff');
     lineGrad.addColorStop(1, '#9ecaff');
@@ -559,10 +619,19 @@
       tip.style.opacity = '0';
     }
 
-    const rate = burnRate();
     $('hero-rate').textContent = rate == null ? '– / h' : money(rate, 2) + ' / h';
-    $('chart-meta').textContent = 'window ' + Math.round(span / 60) + 'm · source ~60s'
+    $('chart-meta').textContent = 'window ' + Math.round(span / 60) + 'm · source ~60s · eased'
       + (rate == null ? '' : ' · rate ' + money(rate, 2) + '/h');
+
+    // the big number glides into each new value instead of jumping
+    if (shown != null && snap) {
+      const lag = liveV - shown;
+      $('hero-amount').textContent = (Math.abs(lag) > 5e-5 ? '~' : '') + money(shown);
+    }
+    const feed = [];
+    if (hermesV != null) feed.push('hermes ' + money(hermesV, 4));
+    if (truthV != null) feed.push('openrouter ' + money(truthV, 4));
+    $('stamp').textContent = feed.join(' · ') + ' · synced ' + ago(truthT);
   }
 
   canvas.addEventListener('mousemove', function (e) {
@@ -586,7 +655,7 @@
   /* ---------- controls ---------- */
   $('btn-pause').onclick = function () {
     paused = !paused;
-    $('btn-pause-text').textContent = paused ? 'Weiter' : 'Pause';
+    $('btn-pause-text').textContent = paused ? 'Resume' : 'Pause';
     if (paused) setStatus('paused', 'paused');
     else { setStatus('loading', 'loading …'); poll(true); }
   };
@@ -600,7 +669,7 @@
   draw();
   poll(true);
   setInterval(function () { poll(false); }, 1000);
-  setInterval(function () { if (snap) { $('stamp').textContent = 'last update ' + ago(lastOk); draw(); } }, 1000);
+  setInterval(function () { if (snap) draw(); }, 1000);
 })();
 </script>
 </body>
