@@ -7,7 +7,10 @@ Two frontends, same data:
 - `server.py` + `index.html` - local web dashboard, opens in the browser (this is the GUI)
 - `monitor.py` - small tkinter window, no browser needed
 
-Both read the same single API endpoint (`/api/v1/key`) and need nothing but python3.
+Both read the key endpoint (`/api/v1/key`) and need nothing but python3. The web
+dashboard additionally reads hermes' own `~/.hermes/state.db` (read only, same
+machine) so the day's spend is visible per model and per task, and it fetches
+`/api/v1/models` once every 6 h for the price list.
 
 ## GUI
 
@@ -71,8 +74,60 @@ python3 monitor.py
 python3 monitor.py --demo
 ```
 
+## Today's spend, cache and budget
+
+`/api/usage` carries a `hermes` block next to the openrouter snapshot:
+
+| field | meaning |
+|---|---|
+| `daily` | hermes' own cost estimate for today, summed over every model and task |
+| `recalc` | the same tokens priced at the current openrouter list; this is what the page trusts |
+| `recalc_models` / `models` | how many models had a price, and how many were in the window |
+| `calls` | api calls today |
+| `cache_tokens` / `fresh_tokens` | prompt tokens served from cache and sent fresh |
+| `cache_hit` | share of prompt tokens that came from cache (0..1) |
+| `cache_saved` | usd the cache saved against the prompt price |
+| `rate` | burn rate in usd per hour, from the last 15 min of polls |
+| `prices` | `ok` or the error of the last price list fetch |
+
+Hermes only works its totals out when it wrote them, so the numbers move per call
+and the day resets at local midnight. The hero shows the openrouter counter; the
+line under it shows what the cache saved, and the budget field (kept in
+localStorage) projects the day: `budget -> X at this pace`, red above the budget,
+amber above 80 %.
+
+**Hermes' estimate runs high.** On a real day it booked 0.78 usd while the key's own
+`usage_daily` was 0.2855 usd and tokens x list price gave 0.277 usd, so the estimate
+sits about 2.75x above the bill (reverse engineered rates ~0.024 / 0.13 / 0.0068 per
+million against a list of 0.02 / 0.20 / 0.001). So `hermes.daily` is treated as
+unreliable and the page uses `hermes.recalc` instead: the same token counts, priced
+against the price list that is refetched every 6 h.
+
+**Correction on every upstream step.** The display sits on the openrouter counter and
+only moves by the spend hermes saw since that counter was published. Each time
+openrouter delivers a new number the anchor is re-pinned, so a stale or wrong price
+never accumulates: the error is wiped once a minute. The footer shows both sides -
+`hermes $0.3335 list · openrouter $0.3268 · drift 0.98x` - and the drift factor is
+truth / recalc at that moment. It reads below 1.00 whenever the local side already
+counts the last minute openrouter has not published yet, and settles at ~1.00 when
+the counter catches up.
+
+```sh
+python3 selftest.py          # today: server vs db, plus every model against the list
+python3 selftest.py --days 7 --strict
+```
+
+`selftest.py` fails when the running server reports a different total than the db
+holds, and reports (with `--strict` also fails on) models whose booked cost deviates
+more than 15 % from tokens x list price - which is exactly the provider-routing gap
+above.
+
 ## Note on update speed
 
 OpenRouter recalculates a key's spend roughly once per minute, so the values step instead of
 running smoothly. The dashboard polls the local server once per second and draws the curve as a
 monotone ramp between the real samples; the samples themselves are never smoothed away.
+
+The `hermes` block does not have that problem - it is a local sqlite read, so it can
+lead the openrouter counter by up to a minute. Both numbers are shown; a gap is not a
+bug.

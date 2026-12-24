@@ -105,6 +105,27 @@
     font-variant-numeric: tabular-nums; color: var(--md-primary);
   }
   .hero-credit-group { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; text-align: right; }
+  .insight-line, .budget-out {
+    font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums;
+    color: var(--md-on-surface-variant);
+  }
+  .hero-strip {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    margin: 12px 6px 0;
+  }
+  .strip-sep { color: rgba(255, 255, 255, .28); }
+  .budget-line { display: flex; align-items: center; gap: 6px; cursor: text; }
+  .budget-label {
+    font-size: 10px; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--md-on-surface-variant);
+  }
+  .budget-input {
+    width: 52px; padding: 3px 6px; border: 1px solid rgba(255, 255, 255, .16);
+    border-radius: 6px; background-color: var(--md-surface-container); color: inherit;
+    font-family: var(--font-mono); font-size: 12px;
+  }
+  .budget-out.is-warn { color: #ffb95c; }
+  .budget-out.is-over { color: #ff6b6b; }
   .credit-left {
     font-family: var(--font-mono); font-size: 13px; font-weight: 600;
     font-variant-numeric: tabular-nums; color: var(--md-success);
@@ -169,11 +190,13 @@
   /* footer strip */
   .footer-strip {
     display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    flex-wrap: wrap; row-gap: 6px;
     font-family: var(--font-mono); font-size: 11px; font-variant-numeric: tabular-nums;
     color: var(--md-on-surface-variant);
   }
-  .footer-left { display: flex; align-items: center; gap: 18px; }
-  .footer-right { display: flex; align-items: center; gap: 12px; }
+  .footer-left { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; row-gap: 4px; }
+  .footer-right { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
+  .footer-left > span { white-space: nowrap; }
   .progress-track {
     width: 140px; height: 4px; background-color: var(--md-surface-container-high);
     border-radius: 9999px; overflow: hidden;
@@ -222,6 +245,17 @@
         <span id="api-key">–</span>
       </div>
     </div>
+  </section>
+
+  <section class="hero-strip" aria-label="Cache, budget and forecast">
+    <span class="insight-line" id="insight-line">–</span>
+    <span class="strip-sep" aria-hidden="true">·</span>
+    <label class="budget-line" for="budget-input">
+      <span class="budget-label">budget</span>
+      <input class="budget-input" id="budget-input" type="text" inputmode="decimal"
+             size="4" placeholder="–" aria-label="Daily budget in dollars">
+    </label>
+    <span class="budget-out" id="budget-out">–</span>
   </section>
 
   <section class="kpi-row" aria-label="Spend metrics">
@@ -274,14 +308,20 @@
   let truthV = null, truthT = 0;
   // displayed value, eased towards the upstream counter, and the plotted series
   let shown = null, shownT = 0;
-  // hermes' own total, which moves with every api call, and the value shown
-  let hermesV = null, liveV = null;
+  // hermes' own bookkeeping: the recorded estimate, and the same tokens repriced
+  // at openrouter's current list, which is what leads the display
+  let hermesV = null, recalcV = null, localV = null, liveV = null;
+  // how far the repriced number sits from the real counter, re-measured on every
+  // upstream update, so a wrong price never accumulates
+  let drift = null;
   // openrouter's published number and hermes' total at that moment; the display
   // is anchored there and only moves by the spend hermes saw since
   let anchor = null;
   // today's spend only grows; openrouter's published number jitters down by a cent
   let lastLive = null;
   const smooth = [];
+  // server side burn rate and cache savings, refreshed every poll
+  let hermesRate = 0;
 
   const $ = id => document.getElementById(id);
   const money = (v, p = 4) => v == null ? '–' : '$' + Number(v).toLocaleString('en-US', {
@@ -336,6 +376,48 @@
     }
   }
 
+  const budgetInput = $('budget-input');
+  budgetInput.value = localStorage.getItem('or-budget') || '';
+  budgetInput.addEventListener('input', () => {
+    localStorage.setItem('or-budget', budgetInput.value.trim());
+    projectSpend();
+  });
+
+  // end of day projection: openrouter's own rate wins, hermes' only when the
+  // page has too few samples (its estimate runs high, see README)
+  function projectSpend() {
+    const now = new Date();
+    const midnight = new Date(now);
+    midnight.setHours(24, 0, 0, 0);
+    const hoursLeft = (midnight - now) / 3.6e6;
+    const base = lastLive || 0;
+    // today's average pace, not the last minute: a single counter step must not
+    // turn into a five dollar forecast
+    const elapsed = now.getHours() + now.getMinutes() / 60;
+    const rate = elapsed >= 0.5 && base > 0 ? base / elapsed : 0;
+    const proj = rate > 0 ? rate * 24 : 0;
+    const out = $('budget-out');
+    const budget = parseFloat(String(budgetInput.value).replace(',', '.'));
+    out.classList.remove('is-warn', 'is-over');
+    if (!(rate > 0)) {
+      out.textContent = base > 0 ? 'too early for a forecast' : '–';
+      return;
+    }
+    let text = "today's pace → " + money(proj, 2) + ' by midnight';
+    if (isFinite(budget) && budget > 0) {
+      text += proj > budget
+        ? ' · over the ' + money(budget, 2) + ' budget'
+        : ' · within the ' + money(budget, 2) + ' budget';
+      if (proj > budget) out.classList.add('is-over');
+      else if (proj > budget * 0.8) out.classList.add('is-warn');
+    }
+    const dayRate = rate * 24;
+    if (snap && snap.remaining != null && dayRate > 0.0005) {
+      text += ' · credit lasts ' + Math.floor(snap.remaining / dayRate) + ' d';
+    }
+    out.textContent = text;
+  }
+
   function apply(j) {
     const ok = !!j.ok;
     snap = j.data;
@@ -343,15 +425,32 @@
     if (ok) lastOk = t;
     if (ok && snap.daily !== truthV) { truthV = snap.daily; truthT = t; }
     const h = j.hermes;
-    if (h && h.ok && h.daily > 0) hermesV = h.daily;
+    if (h && h.ok) {
+      hermesRate = h.rate || 0;
+      if (h.daily > 0) hermesV = h.daily;
+      if (h.recalc > 0) recalcV = h.recalc;
+      localV = recalcV != null ? recalcV : hermesV;
+      $('insight-line').textContent = h.cache_tokens
+        ? 'cache saves ' + money(h.cache_saved || 0, 2) + ' today · '
+          + Math.round((h.cache_hit || 0) * 100) + '% hits'
+        : 'cache: no data yet';
+    }
     // openrouter's counter lags 15-60s, hermes' own total does not: sit on the
     // published number and add only what hermes spent since it was published
-    if (truthV != null) {
-      if (anchor == null || truthV !== anchor.orv) anchor = { orv: truthV, hv: hermesV || 0 };
-      liveV = anchor.orv + Math.max(0, (hermesV || 0) - anchor.hv);
+    if (truthV != null && localV != null) {
+      // repin on every upstream delivery: the local number is only trusted for the
+      // spend that happened since openrouter last spoke
+      if (anchor == null || truthV !== anchor.orv) {
+        anchor = { orv: truthV, lv: localV };
+        if (localV > 0) drift = truthV / localV;
+      }
+      liveV = anchor.orv + Math.max(0, localV - anchor.lv);
       if (lastLive != null && liveV > lastLive * 0.5 && liveV < lastLive) liveV = lastLive;
       lastLive = liveV;
+    } else if (localV != null) {
+      liveV = lastLive = localV;
     }
+    projectSpend();
 
     if (ok && (samples.length === 0 || t - samples[samples.length - 1].t >= 0.35)) {
       // midnight reset: start a fresh series
@@ -507,7 +606,7 @@
       const ratio = i / ySteps;
       const y = Math.round(pad.top + ratio * plotH) + 0.5;
       ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(pad.left + plotW, y); ctx.stroke();
-      ctx.fillText(((hi - ratio * (hi - lo)) * 100).toFixed(1) + '¢', pad.left - 10, y);
+      ctx.fillText('$' + (hi - ratio * (hi - lo)).toFixed(4), pad.left - 10, y);
     }
 
     ctx.textAlign = 'center';
@@ -629,9 +728,14 @@
       $('hero-amount').textContent = (Math.abs(lag) > 5e-5 ? '~' : '') + money(shown);
     }
     const feed = [];
-    if (hermesV != null) feed.push('hermes ' + money(hermesV, 4));
+    if (localV != null) {
+      feed.push('hermes ' + money(localV, 4) + (recalcV != null ? ' list' : ' booked'));
+    }
     if (truthV != null) feed.push('openrouter ' + money(truthV, 4));
-    $('stamp').textContent = feed.join(' · ') + ' · synced ' + ago(truthT);
+    if (drift != null && isFinite(drift) && Math.abs(drift - 1) > 0.01) {
+      feed.push('drift ' + drift.toFixed(2) + 'x');
+    }
+    $('stamp').textContent = feed.join(' · ') + ' · ' + ago(truthT);
   }
 
   canvas.addEventListener('mousemove', function (e) {

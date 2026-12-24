@@ -126,6 +126,54 @@ def upstream(key):
 
 
 HERMES_DB = os.path.expanduser("~/.hermes/state.db")
+PRICE_URL = "https://openrouter.ai/api/v1/models"
+PRICE_TTL = 6 * 3600
+PRICE_STATE = {"ts": 0.0, "map": {}, "error": None}
+# (time, daily) samples of hermes' own total, kept for the burn rate
+SERIES = []
+
+
+def prices():
+    """model id -> (prompt, completion, cache_read) per token, cached 6h."""
+    now = time.time()
+    if PRICE_STATE["map"] and now - PRICE_STATE["ts"] < PRICE_TTL:
+        return PRICE_STATE["map"]
+    try:
+        req = urllib.request.Request(PRICE_URL, headers={"Accept": "application/json",
+                                                        "X-Title": "openrouter-usage-monitor"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        table = {}
+        for model in payload.get("data", []):
+            pr = model.get("pricing") or {}
+            try:
+                table[model["id"]] = (float(pr["prompt"]), float(pr["completion"]),
+                                      float(pr.get("input_cache_read") or pr["prompt"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+        PRICE_STATE.update(ts=now, map=table, error=None)
+    except Exception as exc:                                  # noqa: BLE001
+        PRICE_STATE.update(ts=now, error=type(exc).__name__)
+    return PRICE_STATE["map"]
+
+
+def burn_rate(daily, now):
+    """usd per hour from the last 15 min of samples; 0 while nothing moves."""
+    SERIES.append((now, daily))
+    while len(SERIES) > 1 and now - SERIES[0][0] > 3 * 3600:
+        SERIES.pop(0)
+    if len(SERIES) > 1 and daily < SERIES[0][1] - 1e-6:
+        SERIES.clear()                       # midnight, the day restarted
+        SERIES.append((now, daily))
+    first = SERIES[0]
+    for t, v in SERIES:
+        if now - t <= 900:
+            first = (t, v)
+            break
+    span = now - first[0]
+    if span < 30 or daily <= first[1]:
+        return 0.0
+    return round((daily - first[1]) / span * 3600, 4)
 
 
 def hermes_today():
@@ -140,18 +188,47 @@ def hermes_today():
         try:
             # per model and task: sessions.estimated_cost_usd only holds the main
             # row, compression and review calls live in their own rows
-            row = con.execute(
-                "select sum(estimated_cost_usd), sum(actual_cost_usd), sum(api_call_count)"
-                " from session_model_usage where last_seen >= ?", (day,)).fetchone()
+            rows = con.execute(
+                "select model, sum(api_call_count), sum(input_tokens), sum(output_tokens),"
+                " sum(cache_read_tokens), sum(estimated_cost_usd), sum(actual_cost_usd)"
+                " from session_model_usage where last_seen >= ? group by model",
+                (day,)).fetchall()
         finally:
             con.close()
-        actual = row[1]
-        return {"ok": True, "daily": round(float(row[0] or 0.0), 6),
-                "calls": int(row[2] or 0),
-                "actual": float(actual) if actual is not None else None}
+        daily = round(sum(r[5] or 0.0 for r in rows), 6)
+        calls = int(sum(r[1] or 0 for r in rows))
+        fresh = int(sum(r[2] or 0 for r in rows))
+        cached = int(sum(r[4] or 0 for r in rows))
+        table = prices()
+        saved = 0.0
+        recalc = 0.0
+        priced = 0
+        for model, _calls, fresh_t, out_t, cache_tokens, _cost, _act in rows:
+            price = table.get(model)
+            if not price:
+                continue
+            priced += 1
+            recalc += fresh_t * price[0] + out_t * price[1] + cache_tokens * price[2]
+            if cache_tokens:
+                saved += cache_tokens * max(0.0, price[0] - price[2])
+        actuals = [r[6] for r in rows if r[6] is not None]
+        now = time.time()
+        return {"ok": True, "daily": daily, "calls": calls,
+                "actual": float(sum(actuals)) if actuals else None,
+                # same tokens priced at the current openrouter list: what the day
+                # should have cost. the page corrects it against the real counter
+                # whenever that one delivers.
+                "recalc": round(recalc, 6), "recalc_models": priced,
+                "models": len(rows),
+                "cache_saved": round(saved, 6),
+                "cache_tokens": cached, "fresh_tokens": fresh,
+                "cache_hit": round(cached / (cached + fresh), 4) if cached + fresh else 0.0,
+                "rate": burn_rate(daily, now),
+                "prices": PRICE_STATE["error"] or "ok"}
     except Exception as exc:                                  # noqa: BLE001
         return {"ok": False, "daily": 0.0, "calls": 0, "actual": None,
                 "error": type(exc).__name__ + ": " + str(exc)[:60]}
+
 
 
 def snapshot():
